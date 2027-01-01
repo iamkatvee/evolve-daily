@@ -1,4 +1,4 @@
-var CACHE = 'evolve-v3';
+var CACHE = 'evolve-v4';
 var FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {

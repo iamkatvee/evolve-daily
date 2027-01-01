@@ -346,11 +346,20 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   el('next').addEventListener('click', function () { if (viewing < today) { viewing = addDays(viewing, 1); syncMonth(); render(); } });
 
   el('export').addEventListener('click', function () {
-    var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    var name = 'evolve-backup-' + today + '.json';
+    var text = JSON.stringify(data, null, 2);
+    var file = null;
+    try { file = new File([text], name, { type: 'application/json' }); } catch (e) {}
+    // On a phone, offer the share sheet (save to Drive, Files, email it to yourself).
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: 'Evolve backup' }).catch(function () {});
+      return;
+    }
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'evolve-backup-' + today + '.json';
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name;
     a.click();
+    alert('Backup saved to your Downloads as ' + name + '. It looks like plain text, that is normal. Keep the file safe. To put it back, tap Restore backup and choose it.');
   });
   el('import').addEventListener('change', function (e) {
     var f = e.target.files[0];
