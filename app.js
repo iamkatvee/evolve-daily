@@ -9,10 +9,10 @@ var HABITS = [
   { id: 'sugar',   name: 'No sugar',        full: 'No sugar today' },
   { id: 'water',   name: 'Water',           full: 'Goal 3 litres (2 litres counts)', measure: { unit: 'L', label: 'litres today', goal: 3, min: 2 } },
   { id: 'vib',     name: 'Vibration plate', full: 'Vibration plate' },
-  { id: 'stretch', name: 'Stretching',      full: '10 minutes', small: '2 minutes', fullMin: 10, smallMin: 2 },
-  { id: 'present', name: 'Be present',      full: '10 minutes: meditation, breathwork, or dance to a fun song', fullMin: 10 },
+  { id: 'stretch', name: 'Stretching',      full: 'At least 10 minutes (more is great)', small: '2 minutes', fullMin: 10, smallMin: 2, measure: { unit: 'min', label: 'minutes stretched', goal: 10, min: 2 } },
+  { id: 'present', name: 'Be present',      full: 'At least 10 minutes: meditation, breathwork, or dance to a fun song', fullMin: 10, measure: { unit: 'min', label: 'minutes present', goal: 10, min: 10 } },
   { id: 'journal', name: 'Journal',         full: 'Journal' },
-  { id: 'poi',     name: 'Poi practice',    full: '18 minutes', fullMin: 18 }
+  { id: 'poi',     name: 'Poi practice',    full: 'At least 18 minutes', fullMin: 18, measure: { unit: 'min', label: 'minutes of poi', goal: 18, min: 18 } }
 ];
 
 var STORE_KEY = 'evolve.v1';
@@ -46,8 +46,9 @@ function monthStats(data, id, monthPrefix) {
     var s = data[k][id];
     if (!s) return;
     days++;
-    if (s === 'full') { full++; minutes += h.fullMin || 0; }
-    else { small++; minutes += h.smallMin || 0; }
+    var mv = (data[k].m && data[k].m[id]) || 0;   // minutes she typed beat the fixed minimum
+    if (s === 'full') { full++; minutes += h.fullMin ? (mv || h.fullMin) : 0; }
+    else { small++; minutes += h.smallMin || h.fullMin ? (mv || h.smallMin || 0) : 0; }
   });
   return { days: days, full: full, small: small, minutes: minutes, measure: measure };
 }
@@ -94,7 +95,7 @@ function applyMeasure(data, k, h, val) {
 
 // What the month table shows in the "Total" column for a habit.
 function monthCell(h, m) {
-  if (h.measure) return fmtMeasure(h, m.measure);
+  if (h.measure && !h.fullMin) return fmtMeasure(h, m.measure);
   return fmtMinutes(m.minutes);
 }
 
@@ -205,11 +206,15 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   var data = load();
   var today = dateKey(new Date());
   var viewing = today;
+  var calKey = today.slice(0, 7);     // month shown in the calendar
+  var calScroll = true;               // scroll the calendar to today after the next draw
 
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
   var el = function (id) { return document.getElementById(id); };
+
+  var syncMonth = function () { if (viewing.slice(0, 7) !== calKey) { calKey = viewing.slice(0, 7); calScroll = true; } };
 
   var render = function () {
     var d = parseKey(viewing);
@@ -233,25 +238,78 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
       var info = '<div class="info"><div class="name">' + h.name + '</div><div class="sub">' + h.full +
         (h.small ? ' &middot; smaller: ' + h.small : '') + '</div>' + field +
         '<div class="streak">' + (s ? s + (s === 1 ? ' day' : ' days') + ' in a row' : 'Start today') + '</div></div>';
-      var btns = '<div class="btns"><button data-id="' + h.id + '" data-s="full" class="' + (status === 'full' ? 'on' : (h.measure && h.measure.goal && status === 'small' ? 'small on' : '')) + '">Done</button>' +
+      var btns = '<div class="btns"><button data-id="' + h.id + '" data-s="full" class="' + (status === 'full' ? 'on' : (h.measure && h.measure.goal && !h.small && status === 'small' ? 'small on' : '')) + '">Done</button>' +
         (h.small ? '<button data-id="' + h.id + '" data-s="small" class="small ' + (status === 'small' ? 'on' : '') + '">Smaller</button>' : '') + '</div>';
       row.innerHTML = info + btns;
       list.appendChild(row);
     });
 
-    var prefix = viewing.slice(0, 7);
+    var prefix = calKey;
     var rows = '<tr><th></th><th>Days</th><th>Total</th><th>Streak</th></tr>';
     var total = 0;
     HABITS.forEach(function (h) {
       var m = monthStats(data, h.id, prefix);
-      total += h.measure ? (h.measure.unit === 'min' ? m.measure : 0) : m.minutes;
+      total += (h.measure && !h.fullMin) ? (h.measure.unit === 'min' ? m.measure : 0) : m.minutes;
       rows += '<tr><td>' + h.name + '</td><td>' + m.days + (m.small ? ' <span class="muted">(' + m.small + ' smaller)</span>' : '') +
         '</td><td>' + monthCell(h, m) + '</td><td>' + streak(data, h.id, today) + '</td></tr>';
     });
-    el('monthTitle').textContent = MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+    renderCalendar();
     el('monthTable').innerHTML = rows;
     el('monthTotal').textContent = total ? 'Total timed practice this month: ' + fmtMinutes(total) : '';
   };
+
+  // Month calendar: one row per habit, one column per day. Gold tick = done, teal tick = smaller version.
+  var renderCalendar = function () {
+    var y = +calKey.slice(0, 4), mo = +calKey.slice(5, 7) - 1;
+    var n = new Date(y, mo + 1, 0).getDate();
+    el('calTitle').textContent = MONTHS[mo] + ' ' + y;
+    el('calNext').disabled = calKey >= today.slice(0, 7);
+    var html = '<tr><th class="nm"></th>';
+    for (var i = 1; i <= n; i++) {
+      var kk = calKey + '-' + pad(i);
+      html += '<th class="dn' + (kk === today ? ' today' : '') + (kk === viewing ? ' sel' : '') + '">' + i + '</th>';
+    }
+    html += '</tr>';
+    HABITS.forEach(function (h) {
+      html += '<tr><td class="nm">' + h.name + '</td>';
+      for (var i = 1; i <= n; i++) {
+        var k = calKey + '-' + pad(i), st = (data[k] || {})[h.id];
+        var cls = k > today ? 'c future' : (st === 'full' ? 'c full' : (st === 'small' ? 'c small' : 'c'));
+        html += '<td class="' + cls + '"' + (k <= today ? ' data-day="' + k + '"' : '') + '>' + (st ? '&#10003;' : '') + '</td>';
+      }
+      html += '</tr>';
+    });
+    html += '<tr class="sumrow"><td class="nm">Done</td>';
+    for (var i = 1; i <= n; i++) {
+      var k2 = calKey + '-' + pad(i);
+      html += '<td class="c sum"' + (k2 <= today ? ' data-day="' + k2 + '"' : '') + '>' + (k2 <= today && data[k2] ? doneCount(data, k2) : '') + '</td>';
+    }
+    html += '</tr>';
+    var wrap = el('calWrap'), keep = wrap.scrollLeft;
+    el('calGrid').innerHTML = html;
+    if (calScroll) {
+      var t = el('calGrid').querySelector('th.today') || el('calGrid').querySelector('th.sel');
+      wrap.scrollLeft = t ? Math.max(0, t.offsetLeft - wrap.clientWidth / 2) : 0;
+      calScroll = false;
+    } else wrap.scrollLeft = keep;
+  };
+  el('calGrid').addEventListener('click', function (e) {
+    var c = e.target.closest('[data-day]');
+    if (!c) return;
+    viewing = c.getAttribute('data-day');
+    calKey = viewing.slice(0, 7);
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  var shiftMonth = function (by) {
+    var y = +calKey.slice(0, 4), mo = +calKey.slice(5, 7) - 1 + by;
+    var d2 = new Date(y, mo, 1);
+    calKey = d2.getFullYear() + '-' + pad(d2.getMonth() + 1);
+    calScroll = true;
+    render();
+  };
+  el('calPrev').addEventListener('click', function () { shiftMonth(-1); });
+  el('calNext').addEventListener('click', function () { if (calKey < today.slice(0, 7)) shiftMonth(1); });
 
   el('habits').addEventListener('click', function (e) {
     var b = e.target.closest('button');
@@ -259,9 +317,12 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     var hid = b.getAttribute('data-id');
     var hab = HABITS.filter(function (x) { return x.id === hid; })[0];
     if (hab.measure && hab.measure.goal) {
-      // Water: Done means "I had my goal"; tapping again clears the tick and the number.
-      if (data[viewing] && data[viewing][hid]) applyMeasure(data, viewing, hab, 0);
-      else applyMeasure(data, viewing, hab, hab.measure.goal);
+      // Done = "I reached the goal" (water 3 L, stretching 10 min...); Smaller = the minimum.
+      // Tapping a lit button again clears the tick and the number.
+      var cur = data[viewing] && data[viewing][hid];
+      var wantS = b.getAttribute('data-s');
+      if (cur && (wantS === 'full' || cur === wantS)) applyMeasure(data, viewing, hab, 0);
+      else applyMeasure(data, viewing, hab, wantS === 'small' ? hab.measure.min : hab.measure.goal);
     } else {
       setStatus(data, viewing, hid, b.getAttribute('data-s'));
     }
@@ -281,8 +342,8 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     render();
     if (newlyTicked) celebrate();
   });
-  el('prev').addEventListener('click', function () { viewing = addDays(viewing, -1); render(); });
-  el('next').addEventListener('click', function () { if (viewing < today) { viewing = addDays(viewing, 1); render(); } });
+  el('prev').addEventListener('click', function () { viewing = addDays(viewing, -1); syncMonth(); render(); });
+  el('next').addEventListener('click', function () { if (viewing < today) { viewing = addDays(viewing, 1); syncMonth(); render(); } });
 
   el('export').addEventListener('click', function () {
     var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });

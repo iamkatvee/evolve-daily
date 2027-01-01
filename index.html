@@ -79,6 +79,26 @@
   .muted { opacity:.6; font-size:11px; }
   #monthTotal { margin-top:10px; font-size:13px; color:var(--gold); }
 
+  .calnav { display:flex; align-items:center; justify-content:space-between; margin:12px 0 6px; font-family:'Playfair Display', Georgia, serif; font-size:17px; }
+  .calnav button { background:none; border:1px solid var(--teal); color:var(--gold); width:34px; height:34px; font-size:20px; cursor:pointer; }
+  .calnav button:disabled { opacity:.25; cursor:default; }
+  .calwrap { scrollbar-color:#2F7C78 transparent; overflow-x:auto; -webkit-overflow-scrolling:touch; padding-bottom:4px; }
+  #calGrid { width:auto; border-collapse:separate; border-spacing:2px; margin-top:0; font-size:11px; }
+  #calGrid th, #calGrid td { border:none; padding:0; text-align:center; }
+  #calGrid .nm { position:sticky; left:0; z-index:2; background:#123f3f; text-align:left; padding:0 8px 0 2px; white-space:nowrap; font-size:12px; min-width:84px; }
+  #calGrid th.dn { opacity:.7; font-weight:400; min-width:24px; }
+  #calGrid th.today { color:var(--gold); opacity:1; font-weight:700; }
+  #calGrid th.sel { text-decoration:underline; }
+  #calGrid td.c { width:24px; height:24px; background:rgba(245,243,241,.07); color:var(--deep); font-weight:700; cursor:pointer; }
+  #calGrid td.c.full { background:var(--gold); }
+  #calGrid td.c.small { background:var(--teal); color:var(--bone); }
+  #calGrid td.c.future { opacity:.35; cursor:default; background:transparent; border:1px dashed rgba(245,243,241,.12); }
+  #calGrid td.sum { background:transparent; color:var(--sand); font-weight:400; }
+  .legend { font-size:11px; opacity:.8; margin:6px 0 4px; }
+  .legend .k { display:inline-block; width:16px; height:16px; line-height:16px; text-align:center; font-weight:700; color:var(--deep); margin:0 3px 0 6px; }
+  .legend .gold { background:var(--gold); }
+  .legend .teal { background:var(--teal); color:var(--bone); }
+
   .foot { display:flex; gap:10px; margin-top:22px; justify-content:center; flex-wrap:wrap; }
   .foot button, .foot label { background:none; border:1px solid var(--teal); color:var(--sand); padding:9px 14px; font:400 13px 'Lato', Arial, sans-serif; letter-spacing:.5px; cursor:pointer; }
   .foot input { display:none; }
@@ -150,7 +170,10 @@
     <div class="side">
       <div class="quote"><span class="mark">&ldquo;</span><span>You are not too much.<br>You are becoming.</span></div>
       <details id="monthBox">
-        <summary id="monthTitle">This month</summary>
+        <summary id="monthTitle">Month progress</summary>
+        <div class="calnav"><button id="calPrev" aria-label="Previous month">&#8249;</button><span id="calTitle"></span><button id="calNext" aria-label="Next month">&#8250;</button></div>
+        <div class="calwrap" id="calWrap"><table id="calGrid"></table></div>
+        <div class="legend"><span class="k gold">&#10003;</span> done <span class="k teal">&#10003;</span> smaller version &nbsp;&middot;&nbsp; tap a square to open that day</div>
         <table id="monthTable"></table>
         <div id="monthTotal"></div>
       </details>
