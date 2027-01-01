@@ -99,6 +99,23 @@ function monthCell(h, m) {
   return fmtMinutes(m.minutes);
 }
 
+// Level: goes up by one for every TICKS_PER_LEVEL ticks you ever make (full or smaller, any habit).
+// It only counts up, so a missed day never takes a level away.
+var TICKS_PER_LEVEL = 10;
+
+function totalTicks(data) {
+  var n = 0;
+  Object.keys(data).forEach(function (k) {
+    HABITS.forEach(function (h) { if (data[k] && data[k][h.id]) n++; });
+  });
+  return n;
+}
+
+function levelInfo(data) {
+  var n = totalTicks(data);
+  return { level: 1 + Math.floor(n / TICKS_PER_LEVEL), toNext: TICKS_PER_LEVEL - (n % TICKS_PER_LEVEL), into: n % TICKS_PER_LEVEL, ticks: n };
+}
+
 function doneCount(data, k) {
   var day = data[k] || {};
   return HABITS.filter(function (h) { return day[h.id]; }).length;
@@ -123,7 +140,7 @@ function fmtMinutes(m) {
 var lastCelebration = '';
 var CHEERS = ['High five!', 'Yes!', 'You did it.', 'That counts.', 'Well done.', 'Look at you.', 'One more step.'];
 
-function celebrate(x, y) {
+function celebrate(x, y, shout) {
   var kinds = ['balloons', 'highfive', 'fireworks'].filter(function (k) { return k !== lastCelebration; });
   var kind = kinds[Math.floor(Math.random() * kinds.length)];
   lastCelebration = kind;
@@ -133,7 +150,7 @@ function celebrate(x, y) {
   layer.className = 'fx';
   var cap = document.createElement('div');
   cap.className = 'cheer';
-  cap.textContent = kind === 'highfive' ? 'High five!' : cheer;
+  cap.textContent = shout || (kind === 'highfive' ? 'High five!' : cheer);
   layer.appendChild(cap);
   document.body.appendChild(layer);
   var life = 3600;
@@ -223,6 +240,10 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     var n = doneCount(data, viewing);
     el('progress').textContent = n + ' of ' + HABITS.length + ' done';
     el('bar').style.width = (n / HABITS.length * 100) + '%';
+    var lv = levelInfo(data);
+    el('levelNum').textContent = 'Level ' + lv.level;
+    el('levelNext').textContent = lv.toNext + (lv.toNext === 1 ? ' tick' : ' ticks') + ' to level ' + (lv.level + 1);
+    el('levelBar').style.width = (lv.into / TICKS_PER_LEVEL * 100) + '%';
     el('note').textContent = n === 0 ? 'Something small counts. The smaller version counts.' : (n === HABITS.length ? 'Every one. Rest well.' : 'You did something. That is the whole point.');
 
     var list = el('habits');
@@ -316,6 +337,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     if (!b) return;
     var hid = b.getAttribute('data-id');
     var hab = HABITS.filter(function (x) { return x.id === hid; })[0];
+    var lvBefore = levelInfo(data).level;
     if (hab.measure && hab.measure.goal) {
       // Done = "I reached the goal" (water 3 L, stretching 10 min...); Smaller = the minimum.
       // Tapping a lit button again clears the tick and the number.
@@ -329,7 +351,8 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     save(data);
     render();
     // Celebrate when something is ticked on (not when it is un-ticked).
-    if (data[viewing] && data[viewing][hid]) celebrate(e.clientX, e.clientY);
+    var lvNow = levelInfo(data).level;
+    if (data[viewing] && data[viewing][hid]) celebrate(e.clientX, e.clientY, lvNow > lvBefore ? 'Level ' + lvNow + '!' : '');
   });
   // Typing minutes at the gym or kilometres run: saves the number and ticks the habit if it isn't ticked yet.
   el('habits').addEventListener('change', function (e) {
@@ -337,10 +360,12 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     if (!inp.getAttribute || !inp.getAttribute('data-m')) return;
     var hid = inp.getAttribute('data-m');
     var hab = HABITS.filter(function (x) { return x.id === hid; })[0];
+    var lvBefore2 = levelInfo(data).level;
     var newlyTicked = applyMeasure(data, viewing, hab, inp.value);
     save(data);
     render();
-    if (newlyTicked) celebrate();
+    var lvNow2 = levelInfo(data).level;
+    if (newlyTicked) celebrate(undefined, undefined, lvNow2 > lvBefore2 ? 'Level ' + lvNow2 + '!' : '');
   });
   el('prev').addEventListener('click', function () { viewing = addDays(viewing, -1); syncMonth(); render(); });
   el('next').addEventListener('click', function () { if (viewing < today) { viewing = addDays(viewing, 1); syncMonth(); render(); } });
