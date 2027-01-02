@@ -176,6 +176,15 @@
   .logd { font-family:'Playfair Display', Georgia, serif; color:var(--gold); font-size:15px; }
   .logm { font-size:12px; opacity:.85; margin-top:2px; }
   .logt { font-size:14px; line-height:1.45; margin-top:4px; white-space:pre-wrap; }
+  .waterc { display:block; }
+  .cups { display:flex; flex-wrap:wrap; gap:7px; margin:10px 0 4px; }
+  .cup { width:calc((100% - 35px) / 6); max-width:54px; aspect-ratio:3 / 4; padding:0; background:transparent; border:2px solid var(--teal); border-top-width:2px; border-radius:2px 2px 10px 10px; cursor:pointer; position:relative; overflow:hidden; color:var(--gold); font:700 20px 'Lato', Arial, sans-serif; }
+  .cup i { position:absolute; left:0; right:0; bottom:0; height:0; background:linear-gradient(to top, #4FA39D, #7CC4BF); transition:height .25s; }
+  .cup.full { border-color:#7CC4BF; }
+  .cup.full i { height:100%; }
+  .cup.extra.full { border-color:var(--gold); }
+  .cup.extra.full i { background:linear-gradient(to top, #C9A36C, #E3C89B); }
+  .cup.add { border-style:dashed; border-color:var(--gold); }
 </style>
 </head>
 <body>
@@ -295,7 +304,7 @@
   </div>
 
 </div>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=13"></script>
 <script>
   // The month calendar starts open on the phone and the computer.
   document.getElementById('monthBox').open = true;

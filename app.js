@@ -93,6 +93,12 @@ function applyMeasure(data, k, h, val) {
   return false;
 }
 
+// Water cups: one cup = 250 ml. Tapping cup n fills up to n cups; tapping the last filled cup takes one away.
+var CUP_L = 0.25;
+function waterCups(litres) { return Math.floor((litres || 0) / CUP_L + 1e-9); }
+function tapCup(litres, n) { var f = waterCups(litres); return (f === n ? n - 1 : n) * CUP_L; }
+function fmtLitres(v) { return (Math.round(v * 100) / 100) + ' L'; }
+
 // What the month table shows in the "Total" column for a habit.
 function monthCell(h, m) {
   if (h.measure && !h.fullMin) return fmtMeasure(h, m.measure);
@@ -462,9 +468,24 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
 
     var list = el('habits');
     list.innerHTML = '';
-    HABITS.forEach(function (h) {
+    HABITS.slice().sort(function (a, b) { return (b.id === 'water') - (a.id === 'water'); }).forEach(function (h) {
       var status = (data[viewing] || {})[h.id];
       var row = document.createElement('div');
+      if (h.id === 'water') {
+        var lit = getMeasure(data, viewing, 'water'), goal = h.measure.goal, filled = waterCups(lit);
+        var total = Math.max(Math.round(goal / CUP_L), filled), cups = '';
+        for (var ci = 1; ci <= total; ci++) cups += '<button type="button" class="cup' + (ci <= filled ? ' full' : '') + (ci * CUP_L > goal ? ' extra' : '') + '" data-cup="' + ci + '" aria-label="Cup ' + ci + ' of water"><i></i></button>';
+        if (filled >= total) cups += '<button type="button" class="cup add" data-cup="' + (filled + 1) + '" aria-label="One more cup">+</button>';
+        var left = goal - lit;
+        var wsub = !lit ? 'Goal ' + goal + ' litres. Each cup is 250 ml. Tap a cup each time you drink one.'
+          : (left > 0.001 ? fmtLitres(lit) + ' of ' + goal + ' L &middot; <b>' + fmtLitres(left) + ' to go</b>' : fmtLitres(lit) + ' &middot; <b>goal reached</b>');
+        var ws = streak(data, h.id, today);
+        row.className = 'card waterc' + (status ? ' done' : '');
+        row.innerHTML = '<div class="name">Water</div><div class="sub">' + wsub + '</div><div class="cups">' + cups + '</div>' +
+          '<div class="streak">' + (ws ? ws + (ws === 1 ? ' day' : ' days') + ' in a row' : 'Start today') + (status === 'small' ? ' &middot; 2 litres counts' : '') + '</div>' + whyHtml(h, status);
+        list.appendChild(row);
+        return;
+      }
       row.className = 'card' + (status ? ' done' : '');
       var s = streak(data, h.id, today);
       var mv = h.measure ? getMeasure(data, viewing, h.id) : 0;
@@ -550,6 +571,17 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   el('calNext').addEventListener('click', function () { if (calKey < today.slice(0, 7)) shiftMonth(1); });
 
   el('habits').addEventListener('click', function (e) {
+    var cup = e.target.closest('[data-cup]');
+    if (cup) {
+      var wh = HABITS.filter(function (x) { return x.id === 'water'; })[0];
+      var before = data[viewing] && data[viewing].water, lvB = levelInfo(data).level;
+      var newly = applyMeasure(data, viewing, wh, tapCup(getMeasure(data, viewing, 'water'), +cup.getAttribute('data-cup')));
+      save(data);
+      render();
+      var after = data[viewing] && data[viewing].water, lvN = levelInfo(data).level;
+      if (newly || (after === 'full' && before !== 'full')) celebrate(e.clientX, e.clientY, lvN > lvB ? 'Level ' + lvN + '!' : (after === 'full' ? 'Water goal!' : ''));
+      return;
+    }
     var w = e.target.closest('[data-whyopen]');
     if (w) { whyOpen = w.getAttribute('data-whyopen'); render(); return; }
     var b = e.target.closest('button');
