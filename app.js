@@ -323,26 +323,61 @@ function celebrate(x, y, shout) {
 function load() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; }
 }
-// Every day that changes gets a time stamp "t", and a day that is emptied leaves a stamped empty marker.
-// That lets two devices merge day by day: the most recently changed version of each day wins.
+// Every item of a day (each habit, the sleep times, the journal...) gets its own time stamp in day.ts,
+// and day.t is the last change. An item that is removed keeps its stamp, so the removal syncs too.
+// Two devices then merge item by item: the most recent change to each item wins.
 function stampChanges(data) {
   var prev = {};
   try { prev = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) {}
   var now = Date.now();
-  var plain = function (d) { var c = {}; for (var x in d) if (x !== 't') c[x] = d[x]; return JSON.stringify(c); };
-  Object.keys(data).forEach(function (k) { if (!prev[k] || plain(prev[k]) !== plain(data[k])) data[k].t = now; });
-  Object.keys(prev).forEach(function (k) { if (!data[k]) data[k] = { t: now }; });
+  var same = function (x, y) { return JSON.stringify(x) === JSON.stringify(y); };
+  Object.keys(data).forEach(function (k) {
+    var d = data[k], p = prev[k] || {}, ts = d.ts || {}, changed = false, seen = {};
+    Object.keys(d).concat(Object.keys(p)).forEach(function (f) {
+      if (f === 't' || f === 'ts' || seen[f]) return;
+      seen[f] = 1;
+      if (!same(d[f], p[f])) { ts[f] = now; changed = true; }
+    });
+    if (changed) { d.ts = ts; d.t = now; }
+  });
+  Object.keys(prev).forEach(function (k) {
+    if (data[k]) return;
+    var ts = {}, any = false;
+    Object.keys(prev[k]).forEach(function (f) { if (f !== 't' && f !== 'ts') { ts[f] = now; any = true; } });
+    if (any) data[k] = { t: now, ts: ts };
+  });
+}
+
+function mergeDay(a, b) {
+  var fa = a.ts || {}, fb = b.ts || {}, out = {}, ts = {}, seen = {};
+  Object.keys(a).concat(Object.keys(b), Object.keys(fa), Object.keys(fb)).forEach(function (f) {
+    if (f === 't' || f === 'ts' || seen[f]) return;
+    seen[f] = 1;
+    var ta = fa[f] !== undefined ? fa[f] : (a[f] !== undefined ? (a.t || 0) : 0), tb = fb[f] !== undefined ? fb[f] : (b[f] !== undefined ? (b.t || 0) : 0);
+    var fromB = tb > ta;
+    var src = fromB ? b : a;
+    if (src[f] !== undefined) out[f] = src[f];
+    ts[f] = fromB ? tb : ta;
+  });
+  out.t = Math.max(a.t || 0, b.t || 0);
+  if (Object.keys(ts).length) out.ts = ts;
+  return out;
 }
 
 function mergeData(a, b) {
   var out = {};
   Object.keys(a).concat(Object.keys(b)).forEach(function (k) {
     if (out[k]) return;
-    if (!a[k]) out[k] = b[k];
-    else if (!b[k]) out[k] = a[k];
-    else out[k] = ((b[k].t || 0) > (a[k].t || 0)) ? b[k] : a[k];
+    out[k] = !a[k] ? b[k] : (!b[k] ? a[k] : mergeDay(a[k], b[k]));
   });
   return out;
+}
+
+// JSON with sorted keys, so two copies of the same data compare equal whatever order the server returns them in.
+function canon(o) {
+  if (Array.isArray(o)) return '[' + o.map(canon).join(',') + ']';
+  if (o && typeof o === 'object') return '{' + Object.keys(o).sort().map(function (k) { return JSON.stringify(k) + ':' + canon(o[k]); }).join(',') + '}';
+  return JSON.stringify(o);
 }
 
 function saveRaw(data) { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
@@ -574,6 +609,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
       ta.value = (day.j && day.j.t) || '';
       jNote = '';
     }
+    else if (!wantOn && document.activeElement !== ta && ta.value !== ((day.j && day.j.t) || '')) ta.value = (day.j && day.j.t) || '';   // entry arrived from another device
     var sl = day.sl || {};
     if (el('sleepBed').value !== (sl.bed || '')) el('sleepBed').value = sl.bed || '';
     if (el('sleepWake').value !== (sl.wake || '')) el('sleepWake').value = sl.wake || '';
@@ -783,9 +819,9 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
       }).then(function (rows) {
         var remote = (rows[0] && rows[0].data) || {};
         var merged = mergeData(data, remote);
-        var localChanged = JSON.stringify(merged) !== JSON.stringify(data);
+        var localChanged = canon(merged) !== canon(data);
         if (localChanged) { data = merged; saveRaw(data); render(); }
-        if (JSON.stringify(merged) === JSON.stringify(remote)) return;
+        if (canon(merged) === canon(remote)) return;
         return fetch(SUPA.url + '/rest/v1/evolve_data', {
           method: 'POST',
           headers: { apikey: SUPA.key, Authorization: 'Bearer ' + au.access, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
