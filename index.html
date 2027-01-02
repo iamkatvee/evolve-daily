@@ -136,6 +136,46 @@
     .card { padding:15px 18px; }
     table { font-size:14px; }
   }
+
+  /* ---------- reasons, check-in, voice journal ---------- */
+  .why { margin-top:7px; font-size:12px; }
+  .why.link { color:var(--sand); opacity:.75; cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
+  .why.link span { color:var(--gold); margin-left:4px; }
+  .why input { width:100%; padding:7px 8px; background:rgba(245,243,241,.08); border:1px solid var(--gold); color:var(--bone); font:400 14px 'Lato', Arial, sans-serif; border-radius:0; }
+  .jr { background:rgba(15,61,61,.72); border:1px solid rgba(47,124,120,.9); padding:14px; margin-top:16px; }
+  .jr h2 { margin:0 0 10px; font-size:18px; font-weight:500; color:var(--gold); text-transform:uppercase; letter-spacing:1.2px; }
+  .jr h3 { margin:14px 0 6px; font:700 13px 'Lato', Arial, sans-serif; letter-spacing:1px; text-transform:uppercase; color:var(--sand); }
+  .jr h3:first-of-type { margin-top:0; }
+  .times { display:flex; gap:12px; flex-wrap:wrap; }
+  .times label { font-size:13px; display:flex; flex-direction:column; gap:4px; }
+  .times input { padding:8px; background:rgba(245,243,241,.08); border:1px solid var(--gold); color:var(--bone); font:700 16px 'Lato', Arial, sans-serif; border-radius:0; color-scheme:dark; }
+  #sleepTotal { font-size:13px; margin-top:6px; color:var(--gold); }
+  .chips { display:flex; flex-wrap:wrap; gap:7px; }
+  .chip { padding:8px 12px; background:transparent; border:1px solid var(--teal); color:var(--sand); font:400 14px 'Lato', Arial, sans-serif; cursor:pointer; border-radius:0; }
+  .chip.on { background:var(--gold); border-color:var(--gold); color:var(--deep); font-weight:700; }
+  .faces { display:flex; gap:6px; }
+  .face { flex:1; padding:8px 2px; background:transparent; border:1px solid var(--teal); color:var(--sand); cursor:pointer; border-radius:0; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .face span { font-size:28px; line-height:1.1; }
+  .face em { font-size:11px; font-style:normal; opacity:.85; }
+  .face.on { background:var(--gold); border-color:var(--gold); color:var(--deep); }
+  .hint { font-size:13px; opacity:.85; margin:0 0 10px; line-height:1.4; }
+  #jText { width:100%; min-height:180px; padding:10px; background:rgba(245,243,241,.08); border:1px solid var(--teal); color:var(--bone); font:400 16px/1.5 'Lato', Arial, sans-serif; border-radius:0; resize:vertical; }
+  #jText:focus { outline:2px solid var(--gold); outline-offset:1px; }
+  .jbtns { display:flex; gap:10px; margin-top:10px; flex-wrap:wrap; }
+  .jbtns button { flex:1; min-width:130px; padding:12px 10px; border:1px solid var(--gold); background:transparent; color:var(--gold); font:700 14px 'Lato', Arial, sans-serif; letter-spacing:1px; text-transform:uppercase; cursor:pointer; border-radius:0; }
+  .jbtns button.mic.on { background:var(--gold); color:var(--deep); }
+  #jSave { background:var(--teal); border-color:var(--teal); color:var(--bone); }
+  #jListening { display:none; font-size:13px; color:var(--gold); margin-top:8px; }
+  #jListening::before { content:''; display:inline-block; width:9px; height:9px; border-radius:50%; background:#d9534f; margin-right:7px; animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  #jStatus { font-size:13px; margin-top:8px; min-height:16px; color:var(--sand); }
+  #logBox { padding:14px; }
+  #logNote { font-size:13px; margin-top:8px; color:var(--sand); min-height:16px; }
+  #logList { margin-top:10px; max-height:420px; overflow-y:auto; }
+  .logday { border-top:1px solid rgba(245,243,241,.14); padding:9px 2px; cursor:pointer; }
+  .logd { font-family:'Playfair Display', Georgia, serif; color:var(--gold); font-size:15px; }
+  .logm { font-size:12px; opacity:.85; margin-top:2px; }
+  .logt { font-size:14px; line-height:1.45; margin-top:4px; white-space:pre-wrap; }
 </style>
 </head>
 <body>
@@ -172,6 +212,51 @@
       <div id="note"></div>
 
       <div id="habits"></div>
+
+      <section class="jr" id="checkin">
+        <h2>Check-in</h2>
+        <h3>Sleep</h3>
+        <div class="times">
+          <label>Went to bed (night before)<input type="time" id="sleepBed"></label>
+          <label>Woke up<input type="time" id="sleepWake"></label>
+        </div>
+        <div id="sleepTotal"></div>
+        <h3>How did you feel this morning?</h3>
+        <div class="chips" id="morning"></div>
+        <h3>How was the evening?</h3>
+        <div class="faces" id="evening"></div>
+      </section>
+
+      <section class="jr" id="voice">
+        <h2>Voice journal</h2>
+        <p class="hint">Tap Start talking and speak. If something comes out wrong, tap in the box: the microphone pauses, fix it by typing, then tap Keep talking. Tap Save entry when you are done.</p>
+        <textarea id="jText" placeholder="Your words appear here..."></textarea>
+        <div class="jbtns">
+          <button type="button" id="jMic" class="mic">Start talking</button>
+          <button type="button" id="jSave">Save entry</button>
+        </div>
+        <div id="jListening">Listening... tap Pause to stop</div>
+        <div id="jStatus"></div>
+      </section>
+      <details class="jr" id="logBox" style="margin-top:16px">
+        <summary>Journal log</summary>
+        <p class="hint" id="logCount"></p>
+        <div class="times">
+          <label>From<input type="date" id="logFrom"></label>
+          <label>To<input type="date" id="logTo"></label>
+        </div>
+        <div class="chips" style="margin-top:8px">
+          <button type="button" class="chip" id="logLast7">Last 7 days</button>
+          <button type="button" class="chip" id="logLast30">Last 30 days</button>
+          <button type="button" class="chip" id="logAll">Everything</button>
+        </div>
+        <div class="jbtns">
+          <button type="button" id="logCopy" class="mic">Copy text</button>
+          <button type="button" id="logSave" class="mic">Save as file</button>
+        </div>
+        <div id="logNote"></div>
+        <div id="logList"></div>
+      </details>
     </div>
 
     <div class="side">
@@ -184,17 +269,32 @@
         <table id="monthTable"></table>
         <div id="monthTotal"></div>
       </details>
+      <div class="jr" id="syncBox" style="display:none">
+        <h2>Sync</h2>
+        <div id="syncStatus" class="hint"></div>
+        <div id="syncIn">
+          <div class="times">
+            <label>Email<input type="email" id="syncEmail" autocomplete="username" style="width:100%"></label>
+            <label>Password<input type="password" id="syncPass" autocomplete="current-password" style="width:100%"></label>
+          </div>
+          <div class="jbtns"><button type="button" id="syncGo" class="mic">Sign in and sync</button></div>
+        </div>
+        <div id="syncOut" style="display:none">
+          <div class="hint" id="syncWho"></div>
+          <div class="jbtns"><button type="button" id="syncAgain" class="mic">Sync now</button><button type="button" id="syncOff" class="mic">Sign out</button></div>
+        </div>
+      </div>
       <div class="foot">
         <button id="export">Save a backup</button>
         <label>Restore backup<input type="file" id="import" accept="application/json"></label>
       </div>
-      <div class="privacy">Everything stays on this device. Save a backup now and then.</div>
+      <div class="privacy" id="privacyLine">Everything stays on this device. Save a backup now and then.</div>
       <div class="handle">@iamkatvee | @theevolvedyou</div>
     </div>
   </div>
 
 </div>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=9"></script>
 <script>
   // The month calendar starts open on the phone and the computer.
   document.getElementById('monthBox').open = true;

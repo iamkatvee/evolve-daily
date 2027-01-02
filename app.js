@@ -135,6 +135,114 @@ function fmtMinutes(m) {
   return h ? h + ' h ' + r + ' min' : r + ' min';
 }
 
+/* ---------- check-in + voice journal (per day, stored on the day it is viewed) ----------
+   data[day].sl = { bed: '23:30', wake: '06:00' }   bed = the night before, wake = that morning
+   data[day].am = ['foggy', 'sore']                  how the morning felt (tap as many as apply)
+   data[day].pm = 1..5                               evening mood face
+   data[day].j  = { t: 'text', s: true, at: '...' }  journal entry (s = submitted, otherwise a draft) */
+
+var MORNING = ['foggy', 'exhausted', 'sore', 'tired', 'okay', 'rested', 'happy', 'excited', 'bounced out of bed'];
+var EVENING = [
+  { v: 1, e: '😞', w: 'rough' }, { v: 2, e: '😕', w: 'low' }, { v: 3, e: '😐', w: 'okay' },
+  { v: 4, e: '🙂', w: 'good' }, { v: 5, e: '😄', w: 'great' }
+];
+
+function tidyDay(data, k) { if (data[k] && Object.keys(data[k]).length === 0) delete data[k]; }
+
+function toMin(t) { var p = String(t || '').split(':'); return (+p[0]) * 60 + (+p[1] || 0); }
+
+// Minutes slept between bed time and wake time (wake is the next morning, so it wraps past midnight).
+function sleepMinutes(bed, wake) {
+  if (!bed || !wake) return 0;
+  var diff = toMin(wake) - toMin(bed);
+  if (diff < 0) diff += 1440;
+  return diff;
+}
+
+function setSleep(data, k, field, val) {
+  if (!data[k]) data[k] = {};
+  var sl = data[k].sl || {};
+  if (val) sl[field] = val; else delete sl[field];
+  if (Object.keys(sl).length) data[k].sl = sl; else delete data[k].sl;
+  tidyDay(data, k);
+  return data;
+}
+
+function toggleMorning(data, k, word) {
+  if (!data[k]) data[k] = {};
+  var a = data[k].am || [];
+  var i = a.indexOf(word);
+  if (i >= 0) a.splice(i, 1); else a.push(word);
+  if (a.length) data[k].am = a; else delete data[k].am;
+  tidyDay(data, k);
+  return data;
+}
+
+// Optional reason a habit wasn't done that day (gym closed, sick...). Kept under data[day].why[habitId].
+function setWhy(data, k, id, text) {
+  text = String(text || '').replace(/^\s+|\s+$/g, '');
+  if (!data[k]) data[k] = {};
+  var w = data[k].why || {};
+  if (text) w[id] = text; else delete w[id];
+  if (Object.keys(w).length) data[k].why = w; else delete data[k].why;
+  tidyDay(data, k);
+  return data;
+}
+
+function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+function setEvening(data, k, v) {
+  if (!data[k]) data[k] = {};
+  if (data[k].pm === v) delete data[k].pm; else data[k].pm = v;
+  tidyDay(data, k);
+  return data;
+}
+
+function setJournal(data, k, text, submitted, nowIso) {
+  text = String(text || '').replace(/\s+$/, '');
+  if (!text) { if (data[k]) delete data[k].j; tidyDay(data, k); return data; }
+  if (!data[k]) data[k] = {};
+  data[k].j = { t: text, s: !!submitted, at: nowIso || (data[k].j && data[k].j.at) || '' };
+  return data;
+}
+
+// Add spoken words to the text so far: one space between, capital letter at the start of a sentence.
+function joinText(base, add) {
+  add = String(add || '').replace(/^\s+|\s+$/g, '');
+  base = String(base || '').replace(/\s+$/, '');
+  if (!add) return base;
+  if (!base || /[.!?]$/.test(base)) add = add.charAt(0).toUpperCase() + add.slice(1);
+  return base ? base + ' ' + add : add;
+}
+
+// Everything written down, oldest first, as plain text. For keeping, or for handing to an AI to look for patterns.
+function journalExport(data, from, to) {
+  var names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var out = [];
+  Object.keys(data).sort().forEach(function (k) {
+    if ((from && k < from) || (to && k > to)) return;
+    var day = data[k];
+    if (!(day.sl || day.am || day.pm || day.j || day.why)) return;
+    var lines = [k + ' (' + names[parseKey(k).getDay()] + ')'];
+    if (day.sl && (day.sl.bed || day.sl.wake)) {
+      var mins = sleepMinutes(day.sl.bed, day.sl.wake);
+      lines.push('Sleep: to bed ' + (day.sl.bed || '?') + ', woke ' + (day.sl.wake || '?') + (mins ? ' (' + fmtMinutes(mins) + ')' : ''));
+    }
+    if (day.am && day.am.length) lines.push('Morning felt: ' + day.am.join(', '));
+    if (day.pm) {
+      var f = EVENING.filter(function (x) { return x.v === day.pm; })[0];
+      lines.push('Evening mood: ' + day.pm + ' of 5 (' + f.w + ')');
+    }
+    var done = HABITS.filter(function (h) { return day[h.id]; }).map(function (h) { return h.name + (day[h.id] === 'small' ? ' (smaller)' : ''); });
+    if (done.length) lines.push('Habits done: ' + done.join(', '));
+    var skipped = HABITS.filter(function (h) { return day.why && day.why[h.id] && !day[h.id]; }).map(function (h) { return h.name + ' (' + day.why[h.id] + ')'; });
+    if (skipped.length) lines.push('Not done, and why: ' + skipped.join('; '));
+    if (day.j && day.j.t) lines.push('Journal: ' + day.j.t);
+    out.push(lines.join('\n'));
+  });
+  return out.join('\n\n') + (out.length ? '\n' : '');
+}
+
 /* ---------- celebrations (balloons, high five, fireworks) ---------- */
 
 var lastCelebration = '';
@@ -215,7 +323,34 @@ function celebrate(x, y, shout) {
 function load() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) { return {}; }
 }
-function save(data) { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
+// Every day that changes gets a time stamp "t", and a day that is emptied leaves a stamped empty marker.
+// That lets two devices merge day by day: the most recently changed version of each day wins.
+function stampChanges(data) {
+  var prev = {};
+  try { prev = JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch (e) {}
+  var now = Date.now();
+  var plain = function (d) { var c = {}; for (var x in d) if (x !== 't') c[x] = d[x]; return JSON.stringify(c); };
+  Object.keys(data).forEach(function (k) { if (!prev[k] || plain(prev[k]) !== plain(data[k])) data[k].t = now; });
+  Object.keys(prev).forEach(function (k) { if (!data[k]) data[k] = { t: now }; });
+}
+
+function mergeData(a, b) {
+  var out = {};
+  Object.keys(a).concat(Object.keys(b)).forEach(function (k) {
+    if (out[k]) return;
+    if (!a[k]) out[k] = b[k];
+    else if (!b[k]) out[k] = a[k];
+    else out[k] = ((b[k].t || 0) > (a[k].t || 0)) ? b[k] : a[k];
+  });
+  return out;
+}
+
+function saveRaw(data) { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
+function save(data) {
+  stampChanges(data);
+  saveRaw(data);
+  if (typeof window !== 'undefined' && window.evolveSaved) window.evolveSaved();
+}
 
 /* ---------- screen ---------- */
 
@@ -231,7 +366,16 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
 
   var el = function (id) { return document.getElementById(id); };
 
+  var whyOpen = null;   // habit whose "why not" box is open
   var syncMonth = function () { if (viewing.slice(0, 7) !== calKey) { calKey = viewing.slice(0, 7); calScroll = true; } };
+
+  var whyHtml = function (h, status) {
+    if (status) return '';
+    var reason = ((data[viewing] || {}).why || {})[h.id] || '';
+    if (whyOpen === h.id) return '<div class="why"><input type="text" data-why="' + h.id + '" maxlength="200" placeholder="Why not? (optional)" value="' + esc(reason) + '" aria-label="Why ' + h.name + ' was not done"></div>';
+    if (reason) return '<div class="why link" data-whyopen="' + h.id + '">Why not: ' + esc(reason) + ' <span>edit</span></div>';
+    return '<div class="why link" data-whyopen="' + h.id + '">+ Add a reason (optional)</div>';
+  };
 
   var render = function () {
     var d = parseKey(viewing);
@@ -258,7 +402,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
         '" placeholder="0" value="' + (mv || '') + '" aria-label="' + h.measure.label + '"> <span>' + h.measure.label + '</span></div>' : '';
       var info = '<div class="info"><div class="name">' + h.name + '</div><div class="sub">' + h.full +
         (h.small ? ' &middot; smaller: ' + h.small : '') + '</div>' + field +
-        '<div class="streak">' + (s ? s + (s === 1 ? ' day' : ' days') + ' in a row' : 'Start today') + '</div></div>';
+        '<div class="streak">' + (s ? s + (s === 1 ? ' day' : ' days') + ' in a row' : 'Start today') + '</div>' + whyHtml(h, status) + '</div>';
       var btns = '<div class="btns"><button data-id="' + h.id + '" data-s="full" class="' + (status === 'full' ? 'on' : (h.measure && h.measure.goal && !h.small && status === 'small' ? 'small on' : '')) + '">Done</button>' +
         (h.small ? '<button data-id="' + h.id + '" data-s="small" class="small ' + (status === 'small' ? 'on' : '') + '">Smaller</button>' : '') + '</div>';
       row.innerHTML = info + btns;
@@ -277,6 +421,9 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     renderCalendar();
     el('monthTable').innerHTML = rows;
     el('monthTotal').textContent = total ? 'Total timed practice this month: ' + fmtMinutes(total) : '';
+    renderJournal();
+    var wi = list.querySelector('[data-why]');
+    if (wi && document.activeElement !== wi) wi.focus();
   };
 
   // Month calendar: one row per habit, one column per day. Gold tick = done, teal tick = smaller version.
@@ -303,7 +450,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     html += '<tr class="sumrow"><td class="nm">Done</td>';
     for (var i = 1; i <= n; i++) {
       var k2 = calKey + '-' + pad(i);
-      html += '<td class="c sum"' + (k2 <= today ? ' data-day="' + k2 + '"' : '') + '>' + (k2 <= today && data[k2] ? doneCount(data, k2) : '') + '</td>';
+      html += '<td class="c sum"' + (k2 <= today ? ' data-day="' + k2 + '"' : '') + '>' + (k2 <= today && data[k2] ? (doneCount(data, k2) || '') : '') + '</td>';
     }
     html += '</tr>';
     var wrap = el('calWrap'), keep = wrap.scrollLeft;
@@ -333,6 +480,8 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   el('calNext').addEventListener('click', function () { if (calKey < today.slice(0, 7)) shiftMonth(1); });
 
   el('habits').addEventListener('click', function (e) {
+    var w = e.target.closest('[data-whyopen]');
+    if (w) { whyOpen = w.getAttribute('data-whyopen'); render(); return; }
     var b = e.target.closest('button');
     if (!b) return;
     var hid = b.getAttribute('data-id');
@@ -354,6 +503,15 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     var lvNow = levelInfo(data).level;
     if (data[viewing] && data[viewing][hid]) celebrate(e.clientX, e.clientY, lvNow > lvBefore ? 'Level ' + lvNow + '!' : '');
   });
+  // The optional "why not" reason: saved when she leaves the box or presses enter.
+  el('habits').addEventListener('change', function (e) {
+    var inp = e.target;
+    if (!inp.getAttribute || !inp.getAttribute('data-why')) return;
+    setWhy(data, viewing, inp.getAttribute('data-why'), inp.value);
+    whyOpen = null;
+    save(data);
+    render();
+  });
   // Typing minutes at the gym or kilometres run: saves the number and ticks the habit if it isn't ticked yet.
   el('habits').addEventListener('change', function (e) {
     var inp = e.target;
@@ -367,8 +525,8 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     var lvNow2 = levelInfo(data).level;
     if (newlyTicked) celebrate(undefined, undefined, lvNow2 > lvBefore2 ? 'Level ' + lvNow2 + '!' : '');
   });
-  el('prev').addEventListener('click', function () { viewing = addDays(viewing, -1); syncMonth(); render(); });
-  el('next').addEventListener('click', function () { if (viewing < today) { viewing = addDays(viewing, 1); syncMonth(); render(); } });
+  el('prev').addEventListener('click', function () { viewing = addDays(viewing, -1); whyOpen = null; syncMonth(); render(); });
+  el('next').addEventListener('click', function () { if (viewing < today) { viewing = addDays(viewing, 1); whyOpen = null; syncMonth(); render(); } });
 
   el('export').addEventListener('click', function () {
     var name = 'evolve-backup-' + today + '.json';
@@ -399,6 +557,276 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     };
     r.readAsText(f);
   });
+
+  /* ---------- check-in + voice journal ---------- */
+
+  var ta = el('jText');
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var rec = null, wantOn = false, base = '', wakeLock = null, jLoaded = null, jNote = '';
+
+  var setNote = function (t) { jNote = t; el('jStatus').textContent = t; };
+
+  var renderJournal = function () {
+    var day = data[viewing] || {};
+    if (jLoaded !== viewing) {            // a different day: stop listening, load that day's entry
+      if (wantOn) stopListening();
+      jLoaded = viewing;
+      ta.value = (day.j && day.j.t) || '';
+      jNote = '';
+    }
+    var sl = day.sl || {};
+    if (el('sleepBed').value !== (sl.bed || '')) el('sleepBed').value = sl.bed || '';
+    if (el('sleepWake').value !== (sl.wake || '')) el('sleepWake').value = sl.wake || '';
+    var mins = sleepMinutes(sl.bed, sl.wake);
+    el('sleepTotal').textContent = mins ? 'You slept ' + fmtMinutes(mins) + '.' : 'Times are editable any time.';
+    var am = el('morning'), pm = el('evening');
+    if (!am.firstChild) {
+      am.innerHTML = MORNING.map(function (w) { return '<button type="button" class="chip" data-am="' + w + '">' + w + '</button>'; }).join('');
+      pm.innerHTML = EVENING.map(function (f) { return '<button type="button" class="face" data-pm="' + f.v + '" aria-label="' + f.w + '"><span>' + f.e + '</span><em>' + f.w + '</em></button>'; }).join('');
+    }
+    Array.prototype.forEach.call(am.children, function (b) { b.classList.toggle('on', (day.am || []).indexOf(b.getAttribute('data-am')) >= 0); });
+    Array.prototype.forEach.call(pm.children, function (b) { b.classList.toggle('on', +b.getAttribute('data-pm') === day.pm); });
+
+    var j = day.j;
+    el('jSave').textContent = j && j.s && j.t === ta.value.replace(/\s+$/, '') ? 'Saved. Tap to update' : 'Save entry';
+    if (!jNote) {
+      el('jStatus').textContent = !j ? '' : (j.s ? 'Entry saved.' : 'Draft kept on this phone. Tap Save entry when you are done.');
+    }
+    el('jMic').className = wantOn ? 'mic on' : 'mic';
+    el('jMic').innerHTML = wantOn ? '&#9208; Pause' : (ta.value ? '&#127908; Keep talking' : '&#127908; Start talking');
+    el('jListening').style.display = wantOn ? 'block' : 'none';
+  };
+
+  var saveDraft = function () {
+    var j = data[viewing] && data[viewing].j;
+    setJournal(data, viewing, ta.value, false, j && j.at);
+    save(data);
+  };
+
+  var beginSession = function () {
+    rec = new SR();
+    rec.lang = 'en-AU';
+    rec.continuous = true;
+    rec.interimResults = true;
+    base = ta.value;
+    rec.onresult = function (e) {
+      var parts = [];
+      for (var i = 0; i < e.results.length; i++) parts.push(e.results[i][0].transcript.replace(/^\s+|\s+$/g, ''));
+      ta.value = joinText(base, parts.join(' '));
+      ta.scrollTop = ta.scrollHeight;
+      saveDraft();
+    };
+    rec.onerror = function (e) {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        wantOn = false;
+        setNote('The microphone is blocked. In Chrome tap the padlock next to the address, allow Microphone, then try again.');
+      } else if (e.error === 'network') {
+        wantOn = false;
+        setNote('Voice typing needs the internet. You can still type, or try again when you are online.');
+      }
+    };
+    rec.onend = function () {
+      saveDraft();
+      if (wantOn) setTimeout(function () { if (wantOn) beginSession(); }, 250);   // Chrome stops after a long pause: carry on
+      else { releaseWake(); renderJournal(); }
+    };
+    try { rec.start(); } catch (err) { /* already starting */ }
+  };
+
+  var holdWake = function () {
+    if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () {});
+  };
+  var releaseWake = function () { if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; } };
+
+  var startListening = function () {
+    if (!SR) { setNote('Voice typing is not available here. Open this in Chrome, or tap the microphone on your keyboard and talk into the box.'); renderJournal(); return; }
+    setNote('');
+    wantOn = true;
+    holdWake();
+    beginSession();
+    renderJournal();
+  };
+  var stopListening = function () {
+    wantOn = false;
+    if (rec) { try { rec.stop(); } catch (err) {} }
+    releaseWake();
+    saveDraft();
+    renderJournal();
+  };
+
+  el('jMic').addEventListener('click', function () { if (wantOn) stopListening(); else startListening(); });
+  // Tapping into the box to fix something pauses the microphone, so typing and talking never fight.
+  ta.addEventListener('focus', function () { if (wantOn) stopListening(); });
+  ta.addEventListener('input', function () { setNote(''); saveDraft(); renderJournal(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden && wantOn) stopListening(); });
+
+  el('jSave').addEventListener('click', function () {
+    if (wantOn) stopListening();
+    if (!ta.value.replace(/\s+/g, '')) { setNote('Nothing to save yet. Tap Start talking, or type.'); renderJournal(); return; }
+    var lvBefore3 = levelInfo(data).level, had = data[viewing] && data[viewing].journal;
+    setJournal(data, viewing, ta.value, true, new Date().toISOString());
+    if (!had) data[viewing].journal = 'full';     // a saved entry counts as the Journal habit
+    save(data);
+    setNote('Entry saved.');
+    render();
+    if (!had) { var lvNow3 = levelInfo(data).level; celebrate(undefined, undefined, lvNow3 > lvBefore3 ? 'Level ' + lvNow3 + '!' : 'Journal done.'); }
+  });
+
+  el('sleepBed').addEventListener('change', function () { setSleep(data, viewing, 'bed', this.value); save(data); render(); });
+  el('sleepWake').addEventListener('change', function () { setSleep(data, viewing, 'wake', this.value); save(data); render(); });
+  el('morning').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-am]'); if (!b) return;
+    toggleMorning(data, viewing, b.getAttribute('data-am')); save(data); render();
+  });
+  el('evening').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pm]'); if (!b) return;
+    setEvening(data, viewing, +b.getAttribute('data-pm')); save(data); render();
+  });
+
+  /* ---------- journal log (every day, newest first) + export for a date range ---------- */
+
+  var loggedDays = function () {
+    return Object.keys(data).sort().filter(function (k) { var d = data[k]; return d.sl || d.am || d.pm || d.j || d.why; });
+  };
+  var renderLog = function () {
+    var days = loggedDays();
+    if (!el('logFrom').value) el('logFrom').value = days.length ? days[0] : today;
+    if (!el('logTo').value) el('logTo').value = today;
+    el('logCount').textContent = days.length ? days.length + (days.length === 1 ? ' day' : ' days') + ' logged, from ' + days[0] + '.' : 'Nothing logged yet.';
+    if (!el('logBox').open) return;
+    el('logList').innerHTML = days.slice().reverse().map(function (k) {
+      var d = data[k], dt = parseKey(k), bits = [];
+      if (d.sl && (d.sl.bed || d.sl.wake)) { var m = sleepMinutes(d.sl.bed, d.sl.wake); bits.push('Sleep ' + (d.sl.bed || '?') + ' to ' + (d.sl.wake || '?') + (m ? ' (' + fmtMinutes(m) + ')' : '')); }
+      if (d.am && d.am.length) bits.push('Morning: ' + d.am.join(', '));
+      if (d.pm) bits.push('Evening: ' + EVENING.filter(function (x) { return x.v === d.pm; })[0].e);
+      return '<div class="logday" data-day="' + k + '"><div class="logd">' + DAYS[dt.getDay()] + ' ' + dt.getDate() + ' ' + MONTHS[dt.getMonth()] + ' ' + dt.getFullYear() + '</div>' +
+        (bits.length ? '<div class="logm">' + esc(bits.join(' · ')) + '</div>' : '') +
+        (d.j && d.j.t ? '<div class="logt">' + esc(d.j.t) + '</div>' : '') + '</div>';
+    }).join('') || '<div class="logm">Your check-ins and journal entries will build up here, one day after another.</div>';
+  };
+  var origRenderJournal = renderJournal;
+  renderJournal = function () { origRenderJournal(); renderLog(); };
+  el('logBox').addEventListener('toggle', renderLog);
+  el('logList').addEventListener('click', function (e) {
+    var c = e.target.closest('[data-day]'); if (!c) return;
+    viewing = c.getAttribute('data-day'); calKey = viewing.slice(0, 7); calScroll = true; whyOpen = null;
+    render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  var preset = function (n) {
+    var days = loggedDays();
+    el('logTo').value = today;
+    el('logFrom').value = n ? addDays(today, -(n - 1)) : (days.length ? days[0] : today);
+  };
+  el('logLast7').addEventListener('click', function () { preset(7); });
+  el('logLast30').addEventListener('click', function () { preset(30); });
+  el('logAll').addEventListener('click', function () { preset(0); });
+  var rangeText = function () {
+    var f = el('logFrom').value, t = el('logTo').value;
+    var text = journalExport(data, f, t);
+    if (!text) { el('logNote').textContent = 'Nothing logged between those dates.'; return null; }
+    return { text: text, f: f, t: t };
+  };
+  el('logCopy').addEventListener('click', function () {
+    var r = rangeText(); if (!r) return;
+    var done = function () { el('logNote').textContent = 'Copied. Paste it straight into a chat with an AI or into a note.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(r.text).then(done).catch(function () { el('logNote').textContent = 'Could not copy. Use Save as file instead.'; });
+    else el('logNote').textContent = 'Copy is not available here. Use Save as file instead.';
+  });
+  el('logSave').addEventListener('click', function () {
+    var r = rangeText(); if (!r) return;
+    var name = 'evolve-journal-' + r.f + '-to-' + r.t + '.txt', file = null;
+    try { file = new File([r.text], name, { type: 'text/plain' }); } catch (e) {}
+    if (file && navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: 'Evolve journal' }).catch(function () {}); el('logNote').textContent = 'Choose where to keep ' + name; return; }
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([r.text], { type: 'text/plain' }));
+    a.download = name; a.click();
+    el('logNote').textContent = 'Saved to your Downloads as ' + name;
+  });
+
+  /* ---------- sync between phone and computer (private Supabase account) ---------- */
+
+  var SUPA = { url: 'https://smplgoxdgtipambjeeau.supabase.co', key: 'sb_publishable_-8SeaOIIBVZuBs9yBb9Iiw_AGxZg7xU' };   // filled in once the Supabase project exists (see supabase-setup.sql)
+  var AUTH_KEY = 'evolve.auth';
+  var syncing = false, syncTimer = null;
+
+  var getAuth = function () { try { return JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) { return null; } };
+  var setAuth = function (r) {
+    if (!r) { localStorage.removeItem(AUTH_KEY); return; }
+    localStorage.setItem(AUTH_KEY, JSON.stringify({ access: r.access_token, refresh: r.refresh_token, exp: Math.floor(Date.now() / 1000) + (r.expires_in || 3600), uid: r.user && r.user.id, email: r.user && r.user.email }));
+  };
+  var setSyncNote = function (t) { el('syncStatus').textContent = t; };
+  var timeNow = function () { return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+
+  var authCall = function (grant, body) {
+    return fetch(SUPA.url + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: SUPA.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error_description || j.msg || 'Sign in failed'); return j; }); });
+  };
+  var token = function () {
+    var au = getAuth();
+    if (!au) return Promise.reject(new Error('signed out'));
+    if (au.exp - 60 > Date.now() / 1000) return Promise.resolve(au);
+    return authCall('refresh_token', { refresh_token: au.refresh }).then(function (r) { setAuth(r); return getAuth(); })
+      .catch(function (e) { if (!navigator.onLine) throw e; setAuth(null); showSync(); throw new Error('signed out'); });
+  };
+
+  var syncNow = function () {
+    if (!SUPA.url || syncing || !getAuth()) return;
+    var ae = document.activeElement;
+    if (ae && ae.tagName === 'INPUT' && el('habits').contains(ae)) return;   // never disturb a number being typed
+    syncing = true;
+    setSyncNote('Syncing...');
+    token().then(function (au) {
+      var h = { apikey: SUPA.key, Authorization: 'Bearer ' + au.access };
+      return fetch(SUPA.url + '/rest/v1/evolve_data?select=data&limit=1', { headers: h }).then(function (r) {
+        if (!r.ok) throw new Error('pull ' + r.status);
+        return r.json();
+      }).then(function (rows) {
+        var remote = (rows[0] && rows[0].data) || {};
+        var merged = mergeData(data, remote);
+        var localChanged = JSON.stringify(merged) !== JSON.stringify(data);
+        if (localChanged) { data = merged; saveRaw(data); render(); }
+        if (JSON.stringify(merged) === JSON.stringify(remote)) return;
+        return fetch(SUPA.url + '/rest/v1/evolve_data', {
+          method: 'POST',
+          headers: { apikey: SUPA.key, Authorization: 'Bearer ' + au.access, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({ user_id: au.uid, data: merged, updated_at: new Date().toISOString() })
+        }).then(function (r) { if (!r.ok) throw new Error('push ' + r.status); });
+      });
+    }).then(function () { setSyncNote('Synced at ' + timeNow()); })
+      .catch(function (e) { if (String(e.message) !== 'signed out') setSyncNote(navigator.onLine ? 'Could not sync (' + e.message + '). Your data is safe on this device.' : 'Offline. It will sync when you are back online.'); })
+      .then(function () { syncing = false; });
+  };
+
+  function showSync() {
+    var on = !!SUPA.url, au = getAuth();
+    el('syncBox').style.display = on ? 'block' : 'none';
+    if (!on) return;
+    el('syncIn').style.display = au ? 'none' : 'block';
+    el('syncOut').style.display = au ? 'block' : 'none';
+    el('syncWho').textContent = au ? 'Signed in as ' + au.email : '';
+    el('privacyLine').textContent = au ? 'Synced privately to your own account on every device you sign in to. Still save a backup now and then.' : 'Everything stays on this device until you sign in to sync. Save a backup now and then.';
+    if (!au) setSyncNote('Not syncing yet. Sign in to link your phone and computer.');
+  }
+
+  window.evolveSaved = function () {
+    if (!SUPA.url || !getAuth()) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncNow, 1500);
+  };
+  el('syncGo').addEventListener('click', function () {
+    var em = el('syncEmail').value.trim(), pw = el('syncPass').value;
+    if (!em || !pw) { setSyncNote('Type your email and password.'); return; }
+    setSyncNote('Signing in...');
+    authCall('password', { email: em, password: pw }).then(function (r) { setAuth(r); el('syncPass').value = ''; showSync(); syncNow(); })
+      .catch(function (e) { setSyncNote('Could not sign in: ' + e.message); });
+  });
+  el('syncAgain').addEventListener('click', syncNow);
+  el('syncOff').addEventListener('click', function () { if (confirm('Sign out on this device? Your data stays here and online.')) { setAuth(null); showSync(); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) syncNow(); });
+  window.addEventListener('online', syncNow);
+  setInterval(function () { if (!document.hidden) syncNow(); }, 30000);
+  showSync();
+  syncNow();
 
   render();
 
