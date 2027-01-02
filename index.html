@@ -229,13 +229,14 @@
 
       <section class="jr" id="voice">
         <h2>Voice journal</h2>
-        <p class="hint">Tap Start talking and speak. If something comes out wrong, tap in the box: the microphone pauses, fix it by typing, then tap Keep talking. Tap Save entry when you are done.</p>
+        <p class="hint">Tap Start talking and speak. If something comes out wrong, tap in the box: the microphone pauses, fix it by typing, then tap Keep talking. Tap Save entry when you are done. Each time you start a new entry it gets the time, so you can do several a day.</p>
         <textarea id="jText" placeholder="Your words appear here..."></textarea>
         <div class="jbtns">
           <button type="button" id="jMic" class="mic">Start talking</button>
           <button type="button" id="jSave">Save entry</button>
         </div>
         <div id="jListening">Listening... tap Pause to stop</div>
+        <div id="jCount" class="muted" style="margin-top:6px"></div>
         <div id="jStatus"></div>
       </section>
       <details class="jr" id="logBox" style="margin-top:16px">
@@ -294,7 +295,7 @@
   </div>
 
 </div>
-<script src="app.js?v=10"></script>
+<script src="app.js?v=12"></script>
 <script>
   // The month calendar starts open on the phone and the computer.
   document.getElementById('monthBox').open = true;

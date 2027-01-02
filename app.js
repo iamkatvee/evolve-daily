@@ -198,12 +198,47 @@ function setEvening(data, k, v) {
   return data;
 }
 
-function setJournal(data, k, text, submitted, nowIso) {
+// o = "open": true while an entry is being written, false once it is saved. The next time she talks after a
+// save (or into an empty box) a new time-stamped entry starts.
+function setJournal(data, k, text, submitted, nowIso, open) {
   text = String(text || '').replace(/\s+$/, '');
   if (!text) { if (data[k]) delete data[k].j; tidyDay(data, k); return data; }
   if (!data[k]) data[k] = {};
-  data[k].j = { t: text, s: !!submitted, at: nowIso || (data[k].j && data[k].j.at) || '' };
+  var prev = data[k].j;
+  data[k].j = { t: text, s: !!submitted, at: nowIso || (prev && prev.at) || '', o: submitted ? false : (open !== undefined ? !!open : !!(prev && prev.o)) };
   return data;
+}
+
+// "8:04 pm" style label for the start of an entry.
+function timeLabel(d) {
+  var h = d.getHours(), m = d.getMinutes();
+  return (h % 12 || 12) + ':' + pad(m) + ' ' + (h < 12 ? 'am' : 'pm');
+}
+
+// Text so far plus the start of a new entry: a blank line, then "[8:04 pm] ".
+function blockStart(existing, label) {
+  existing = String(existing || '').replace(/\s+$/, '');
+  return (existing ? existing + '\n\n' : '') + '[' + label + '] ';
+}
+
+// A stamp with nothing after it (she tapped Start talking, then said nothing) is removed again.
+function dropEmptyStamp(text) { return String(text || '').replace(/(\n\n)?\[[^\]\n]+\]\s*$/, ''); }
+
+function countEntries(text) {
+  var n = (String(text || '').match(/^\[[^\]\n]+\]/gm) || []).length;
+  return n || (String(text || '').trim() ? 1 : 0);
+}
+
+// Chrome's voice typing hides swear words as f***, s*** and so on. Put back the word that fits the first
+// letter and length. It is a best guess (f + 3 stars can only really be one word), never the star version.
+var UNMASK = { f4: 'fuck', f5: 'fucks', f6: 'fucked', f7: 'fucking', s4: 'shit', s5: 'shits', s6: 'shitty', s7: 'shitting',
+  b5: 'bitch', b7: 'bastard', b8: 'bullshit', a3: 'ass', a4: 'arse', a7: 'asshole', d4: 'dick', c4: 'cunt', p4: 'piss', p6: 'pissed', m12: 'motherfucker' };
+function unmask(text) {
+  return String(text || '').replace(/([A-Za-z])(\*+)([A-Za-z]*)/g, function (all, first, stars, rest) {
+    var w = UNMASK[first.toLowerCase() + (1 + stars.length + rest.length)];
+    if (!w) return all;
+    return (first === first.toUpperCase() ? w.charAt(0).toUpperCase() : w.charAt(0)) + w.slice(1);
+  });
 }
 
 // Add spoken words to the text so far: one space between, capital letter at the start of a sentence.
@@ -211,7 +246,7 @@ function joinText(base, add) {
   add = String(add || '').replace(/^\s+|\s+$/g, '');
   base = String(base || '').replace(/\s+$/, '');
   if (!add) return base;
-  if (!base || /[.!?]$/.test(base)) add = add.charAt(0).toUpperCase() + add.slice(1);
+  if (!base || /[.!?\]]$/.test(base)) add = add.charAt(0).toUpperCase() + add.slice(1);
   return base ? base + ' ' + add : add;
 }
 
@@ -597,7 +632,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
 
   var ta = el('jText');
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  var rec = null, wantOn = false, base = '', wakeLock = null, jLoaded = null, jNote = '';
+  var lastVal = '', rec = null, wantOn = false, base = '', wakeLock = null, jLoaded = null, jNote = '';
 
   var setNote = function (t) { jNote = t; el('jStatus').textContent = t; };
 
@@ -606,10 +641,10 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     if (jLoaded !== viewing) {            // a different day: stop listening, load that day's entry
       if (wantOn) stopListening();
       jLoaded = viewing;
-      ta.value = (day.j && day.j.t) || '';
+      ta.value = (day.j && day.j.t) || ''; lastVal = ta.value;
       jNote = '';
     }
-    else if (!wantOn && document.activeElement !== ta && ta.value !== ((day.j && day.j.t) || '')) ta.value = (day.j && day.j.t) || '';   // entry arrived from another device
+    else if (!wantOn && document.activeElement !== ta && ta.value !== ((day.j && day.j.t) || '')) { ta.value = (day.j && day.j.t) || ''; lastVal = ta.value; }   // entry arrived from another device
     var sl = day.sl || {};
     if (el('sleepBed').value !== (sl.bed || '')) el('sleepBed').value = sl.bed || '';
     if (el('sleepWake').value !== (sl.wake || '')) el('sleepWake').value = sl.wake || '';
@@ -624,6 +659,8 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     Array.prototype.forEach.call(pm.children, function (b) { b.classList.toggle('on', +b.getAttribute('data-pm') === day.pm); });
 
     var j = day.j;
+    var cnt = countEntries(ta.value);
+    el('jCount').textContent = cnt ? cnt + (cnt === 1 ? ' entry' : ' entries') + ' on this day' : '';
     el('jSave').textContent = j && j.s && j.t === ta.value.replace(/\s+$/, '') ? 'Saved. Tap to update' : 'Save entry';
     if (!jNote) {
       el('jStatus').textContent = !j ? '' : (j.s ? 'Entry saved.' : 'Draft kept on this phone. Tap Save entry when you are done.');
@@ -633,11 +670,14 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     el('jListening').style.display = wantOn ? 'block' : 'none';
   };
 
-  var saveDraft = function () {
+  var saveDraft = function (open) {
     var j = data[viewing] && data[viewing].j;
-    setJournal(data, viewing, ta.value, false, j && j.at);
+    setJournal(data, viewing, ta.value, false, j && j.at, open);
     save(data);
   };
+  // A new time-stamped entry starts when the box is empty or the last entry was saved.
+  var needBlock = function (text) { var j = data[viewing] && data[viewing].j; return !String(text).trim() || !(j && j.o); };
+  var stampLabel = function () { return viewing === today ? timeLabel(new Date()) : 'added later'; };
 
   var beginSession = function () {
     rec = new SR();
@@ -648,7 +688,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     rec.onresult = function (e) {
       var parts = [];
       for (var i = 0; i < e.results.length; i++) parts.push(e.results[i][0].transcript.replace(/^\s+|\s+$/g, ''));
-      ta.value = joinText(base, parts.join(' '));
+      ta.value = joinText(base, unmask(parts.join(' '))); lastVal = ta.value;
       ta.scrollTop = ta.scrollHeight;
       saveDraft();
     };
@@ -677,6 +717,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   var startListening = function () {
     if (!SR) { setNote('Voice typing is not available here. Open this in Chrome, or tap the microphone on your keyboard and talk into the box.'); renderJournal(); return; }
     setNote('');
+    if (needBlock(ta.value)) { ta.value = blockStart(ta.value, stampLabel()); lastVal = ta.value; saveDraft(true); }
     wantOn = true;
     holdWake();
     beginSession();
@@ -686,18 +727,31 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     wantOn = false;
     if (rec) { try { rec.stop(); } catch (err) {} }
     releaseWake();
-    saveDraft();
+    var cleaned = dropEmptyStamp(ta.value);
+    if (cleaned !== ta.value) { ta.value = cleaned; lastVal = cleaned; saveDraft(false); } else saveDraft();
     renderJournal();
   };
 
   el('jMic').addEventListener('click', function () { if (wantOn) stopListening(); else startListening(); });
   // Tapping into the box to fix something pauses the microphone, so typing and talking never fight.
   ta.addEventListener('focus', function () { if (wantOn) stopListening(); });
-  ta.addEventListener('input', function () { setNote(''); saveDraft(); renderJournal(); });
+  ta.addEventListener('input', function () {
+    setNote('');
+    var v = ta.value, open;
+    // typing (not talking) into an empty box or after a saved entry also starts a stamped entry
+    if (!wantOn && needBlock(lastVal) && v.length > lastVal.length && ta.selectionStart === v.length) {
+      ta.value = blockStart(lastVal, stampLabel()) + v.slice(lastVal.length);
+      open = true;
+    }
+    lastVal = ta.value;
+    saveDraft(open);
+    renderJournal();
+  });
   document.addEventListener('visibilitychange', function () { if (document.hidden && wantOn) stopListening(); });
 
   el('jSave').addEventListener('click', function () {
     if (wantOn) stopListening();
+    ta.value = dropEmptyStamp(ta.value); lastVal = ta.value;
     if (!ta.value.replace(/\s+/g, '')) { setNote('Nothing to save yet. Tap Start talking, or type.'); renderJournal(); return; }
     var lvBefore3 = levelInfo(data).level, had = data[viewing] && data[viewing].journal;
     setJournal(data, viewing, ta.value, true, new Date().toISOString());
@@ -732,6 +786,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     if (!el('logBox').open) return;
     el('logList').innerHTML = days.slice().reverse().map(function (k) {
       var d = data[k], dt = parseKey(k), bits = [];
+      if (d.j && d.j.t && countEntries(d.j.t) > 1) bits.push(countEntries(d.j.t) + ' entries');
       if (d.sl && (d.sl.bed || d.sl.wake)) { var m = sleepMinutes(d.sl.bed, d.sl.wake); bits.push('Sleep ' + (d.sl.bed || '?') + ' to ' + (d.sl.wake || '?') + (m ? ' (' + fmtMinutes(m) + ')' : '')); }
       if (d.am && d.am.length) bits.push('Morning: ' + d.am.join(', '));
       if (d.pm) bits.push('Evening: ' + EVENING.filter(function (x) { return x.v === d.pm; })[0].e);
@@ -783,7 +838,15 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
 
   var SUPA = { url: 'https://smplgoxdgtipambjeeau.supabase.co', key: 'sb_publishable_-8SeaOIIBVZuBs9yBb9Iiw_AGxZg7xU' };   // filled in once the Supabase project exists (see supabase-setup.sql)
   var AUTH_KEY = 'evolve.auth';
-  var syncing = false, syncTimer = null;
+  var syncing = false, syncTimer = null, syncAgainFlag = false, syncStarted = 0;
+  // fetch that gives up after 15 seconds, so a bad connection can never leave sync stuck
+  var tfetch = function (url, opts) {
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 15000);
+    opts = opts || {};
+    if (ctl) opts.signal = ctl.signal;
+    return fetch(url, opts).then(function (r) { clearTimeout(timer); return r; }, function (e) { clearTimeout(timer); throw e; });
+  };
 
   var getAuth = function () { try { return JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) { return null; } };
   var setAuth = function (r) {
@@ -794,7 +857,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   var timeNow = function () { return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
 
   var authCall = function (grant, body) {
-    return fetch(SUPA.url + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: SUPA.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    return tfetch(SUPA.url + '/auth/v1/token?grant_type=' + grant, { method: 'POST', headers: { apikey: SUPA.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error_description || j.msg || 'Sign in failed'); return j; }); });
   };
   var token = function () {
@@ -806,14 +869,16 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
   };
 
   var syncNow = function () {
-    if (!SUPA.url || syncing || !getAuth()) return;
+    if (!SUPA.url || !getAuth()) return;
+    if (syncing && Date.now() - syncStarted > 40000) syncing = false;   // a stuck sync never blocks the next one
+    if (syncing) { syncAgainFlag = true; return; }
     var ae = document.activeElement;
     if (ae && ae.tagName === 'INPUT' && el('habits').contains(ae)) return;   // never disturb a number being typed
-    syncing = true;
+    syncing = true; syncStarted = Date.now();
     setSyncNote('Syncing...');
     token().then(function (au) {
       var h = { apikey: SUPA.key, Authorization: 'Bearer ' + au.access };
-      return fetch(SUPA.url + '/rest/v1/evolve_data?select=data&limit=1', { headers: h }).then(function (r) {
+      return tfetch(SUPA.url + '/rest/v1/evolve_data?select=data&limit=1', { headers: h }).then(function (r) {
         if (!r.ok) throw new Error('pull ' + r.status);
         return r.json();
       }).then(function (rows) {
@@ -822,7 +887,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
         var localChanged = canon(merged) !== canon(data);
         if (localChanged) { data = merged; saveRaw(data); render(); }
         if (canon(merged) === canon(remote)) return;
-        return fetch(SUPA.url + '/rest/v1/evolve_data', {
+        return tfetch(SUPA.url + '/rest/v1/evolve_data', {
           method: 'POST',
           headers: { apikey: SUPA.key, Authorization: 'Bearer ' + au.access, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
           body: JSON.stringify({ user_id: au.uid, data: merged, updated_at: new Date().toISOString() })
@@ -830,7 +895,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
       });
     }).then(function () { setSyncNote('Synced at ' + timeNow()); })
       .catch(function (e) { if (String(e.message) !== 'signed out') setSyncNote(navigator.onLine ? 'Could not sync (' + e.message + '). Your data is safe on this device.' : 'Offline. It will sync when you are back online.'); })
-      .then(function () { syncing = false; });
+      .then(function () { syncing = false; if (syncAgainFlag) { syncAgainFlag = false; setTimeout(syncNow, 300); } });
   };
 
   function showSync() {
@@ -856,7 +921,7 @@ if (typeof document !== 'undefined' && document.getElementById('habits')) {
     authCall('password', { email: em, password: pw }).then(function (r) { setAuth(r); el('syncPass').value = ''; showSync(); syncNow(); })
       .catch(function (e) { setSyncNote('Could not sign in: ' + e.message); });
   });
-  el('syncAgain').addEventListener('click', syncNow);
+  el('syncAgain').addEventListener('click', function () { syncing = false; syncNow(); });
   el('syncOff').addEventListener('click', function () { if (confirm('Sign out on this device? Your data stays here and online.')) { setAuth(null); showSync(); } });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) syncNow(); });
   window.addEventListener('online', syncNow);
